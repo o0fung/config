@@ -206,6 +206,8 @@ function Setup-Python {
 }
 
 function Install-Profile {
+    # The linked profile aliases cd to z when zoxide is installed.
+    # Set-Location remains the exact path change.
     $profileDirectory = Split-Path -Parent $PROFILE
     $backupDirectory = Join-Path $HOME ".dotfiles-backup\$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     $sourceProfile = Join-Path $RepoDir 'powershell\Microsoft.PowerShell_profile.ps1'
@@ -222,7 +224,14 @@ function Install-Profile {
     try {
         Invoke-SetupCommand { New-Item -ItemType SymbolicLink -Path $PROFILE -Target $sourceProfile | Out-Null } "Link PowerShell profile"
         Write-Host "Linked $PROFILE"
-        if ($DryRun) { Add-SetupStatus Pending "Would link: $PROFILE" } else { Add-SetupStatus Done "Linked: $PROFILE" }
+        if ($DryRun) {
+            Add-SetupStatus Pending "Would link: $PROFILE"
+            Add-SetupStatus Pending 'PowerShell cd aliases to z when zoxide is installed'
+        }
+        else {
+            Add-SetupStatus Done "Linked: $PROFILE"
+            Add-SetupStatus Done 'PowerShell cd aliases to z when zoxide is installed'
+        }
     }
     catch {
         # Some Windows installations disallow symlinks without Developer Mode
@@ -231,6 +240,7 @@ function Install-Profile {
         Invoke-SetupCommand { Set-Content -LiteralPath $PROFILE -Value $loader -Encoding utf8 } "Create PowerShell profile loader"
         Write-Warning "Could not create a symbolic link; created a profile loader instead."
         Add-SetupStatus Done "Created profile loader: $PROFILE"
+        Add-SetupStatus Done 'PowerShell cd aliases to z when zoxide is installed'
     }
 }
 

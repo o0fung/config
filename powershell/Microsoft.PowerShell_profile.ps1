@@ -1,12 +1,31 @@
 # Cross-platform productivity profile for native Windows PowerShell.
 # It deliberately uses built-in commands until optional replacements exist.
 
+# Native tools such as direnv read HOME. Windows PowerShell leaves it unset
+# and only exposes the automatic $HOME variable.
+if (-not $env:HOME) { $env:HOME = $HOME }
+
 $env:Path = "$HOME\.local\bin;$env:Path"
 $pythonEnvScripts = Join-Path $HOME '.venv\python-3.13\Scripts'
 if (Test-Path $pythonEnvScripts) {
     # Prefer the shared, seeded Python 3.13 environment when setup created it.
     # Windows' app-managed Python remains unchanged and available by full path.
     $env:Path = "$pythonEnvScripts;$env:Path"
+}
+
+# WinGet writes new tool folders to the user Path in the registry.
+# A terminal inherited from an already-running Cursor keeps the old Path,
+# so optional commands such as ll never get defined.
+$registryEntries = @(
+    [Environment]::GetEnvironmentVariable('Path', 'User'),
+    [Environment]::GetEnvironmentVariable('Path', 'Machine')
+) -join ';' -split ';' | Where-Object { $_ }
+$currentEntries = @($env:Path -split ';' | Where-Object { $_ })
+foreach ($entry in $registryEntries) {
+    if ($currentEntries -notcontains $entry) {
+        $env:Path = "$env:Path;$entry"
+        $currentEntries += $entry
+    }
 }
 
 function prompt {
@@ -19,18 +38,34 @@ function prompt {
 }
 
 if (Get-Command zoxide -ErrorAction SilentlyContinue) {
-    Invoke-Expression (& zoxide init powershell)
+    # zoxide prints the hook as one string per line. Invoke-Expression needs one script.
+    Invoke-Expression ((& zoxide init powershell) -join "`n")
+    # Match Zsh: cd is zoxide's jump. Set-Location stays the exact path change.
+    # zoxide calls Set-Location internally, so this alias does not recurse.
+    Set-Alias -Name cd -Value z -Force -Option AllScope
 }
-if (Get-Command direnv -ErrorAction SilentlyContinue) {
-    Invoke-Expression (& direnv hook pwsh)
+if ((Get-Command direnv -ErrorAction SilentlyContinue) -and $PSVersionTable.PSVersion -ge [version]'7.2') {
+    # direnv's PowerShell hook refuses Windows PowerShell 5.1.
+    Invoke-Expression ((& direnv hook pwsh) -join "`n")
 }
 
 if (Get-Command eza -ErrorAction SilentlyContinue) {
-    function ll { eza -l --git --git-repos --header --color-scale=all @args }
-    function la { eza -la --git --git-repos --header --color-scale=all @args }
-    function tree { eza --tree @args }
+    # eza prints nothing when it is given no path, even from the current directory.
+    # A bare ll, la, or tree therefore lists "." explicitly.
+    function ll {
+        if ($args.Count -eq 0) { eza -l --git --git-repos --header --color-scale=all . }
+        else { eza -l --git --git-repos --header --color-scale=all @args }
+    }
+    function la {
+        if ($args.Count -eq 0) { eza -la --git --git-repos --header --color-scale=all . }
+        else { eza -la --git --git-repos --header --color-scale=all @args }
+    }
+    function tree {
+        if ($args.Count -eq 0) { eza --tree . }
+        else { eza --tree @args }
+    }
 }
-if (Get-Command bat -ErrorAction SilentlyContinue) { Set-Alias -Name cat -Value bat }
+if (Get-Command bat -ErrorAction SilentlyContinue) { Set-Alias -Name cat -Value bat -Force -Option AllScope }
 if (Get-Command micro -ErrorAction SilentlyContinue) { Set-Alias -Name nano -Value micro }
 if (Get-Command python -ErrorAction SilentlyContinue) { Set-Alias -Name py -Value python }
 
@@ -73,7 +108,9 @@ function ftxt {
         cursor --goto "$($Matches[1]):$($Matches[2])"
     }
 }
-Set-Alias -Name ft -Value ftxt
+# Windows PowerShell defines ft as a read-only AllScope Format-Table alias.
+# AllScope must be kept; -Force alone cannot replace that alias.
+Set-Alias -Name ft -Value ftxt -Force -Option AllScope
 
 function ffile {
     param([string]$Query = '')
@@ -101,3 +138,9 @@ Set-Alias -Name ff -Value ffile
 # Machine-specific commands and environment values belong here, outside Git.
 $localProfile = Join-Path $PSScriptRoot 'local.ps1'
 if (Test-Path $localProfile) { . $localProfile }
+
+# A shell launched with no folder starts in the user home on C:.
+# An explicit directory, including a Cursor project, stays put.
+if ((Get-Location).ProviderPath -eq $HOME) {
+    Set-Location D:\
+}

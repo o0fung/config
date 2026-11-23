@@ -220,9 +220,9 @@ On Zsh and, where practical, PowerShell:
   open a file in the system default application
 - `idx`: open the current folder in Chrome as a `file://` listing (Chromium or the default browser on Linux; Zsh only)
 
-`zoxide` supplies the `z` directory-jump command. On Zsh, `cd` becomes `z`
-when zoxide is available, while `builtin cd` remains available for exact shell
-navigation.
+`zoxide` supplies the `z` directory-jump command. On Zsh and PowerShell, `cd`
+becomes `z` when zoxide is available. Exact navigation remains `builtin cd` on
+Zsh and `Set-Location` on PowerShell.
 
 ## Git defaults
 
