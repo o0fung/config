@@ -32,24 +32,91 @@ _open_file() {
   esac
 }
 
+# Print "name<TAB>place" for each virtual environment.
+# A virtual environment is a directory with a readable bin/activate. The search
+# is one level deep and includes hidden names such as .venv.
+# Order is the activation priority: this directory, then $VENV_HOME. When the
+# shell is already in $VENV_HOME, those directories are the home store and are
+# emitted only as home, so one environment is not listed twice.
+_venv_entries() {
+  local dir
+  local home_root="${VENV_HOME:a}"
+
+  if [[ "${PWD:a}" != "$home_root" ]]; then
+    for dir in *(ND/); do
+      [[ -r "$dir/bin/activate" ]] || continue
+      print -r -- "${dir:t}"$'\tthis directory'
+    done
+  fi
+
+  [[ -d "$home_root" ]] || return 0
+  for dir in "$home_root"/*(ND/); do
+    [[ -r "$dir/bin/activate" ]] || continue
+    print -r -- "${dir:t}"$'\thome'
+  done
+  return 0
+}
+
 # venv [name]
-# Without a name, list environments. With a name, deactivate an existing
-# environment before activating the requested one, preventing nested state.
+# Without a name, list environments in this directory, then in $VENV_HOME.
+# With a name, activate the one in this directory when it exists, otherwise
+# the one in $VENV_HOME. Deactivate first so environments do not nest.
 venv() {
   local env="$1"
-  local activate
-  local -a envdirs
+  local name place activate entries
+  local -a here home
 
+  entries="$(_venv_entries)"
   if [[ -z "$env" ]]; then
-    envdirs=( "$VENV_HOME"/*(N/) )
-    (( ${#envdirs} )) || { print -r -- "(no envs in $VENV_HOME)"; return 0; }
-    print -rl -- "${envdirs:t}"
+    if [[ -n "$entries" ]]; then
+      while IFS=$'\t' read -r name place; do
+        [[ -n "$name" ]] || continue
+        if [[ "$place" == "home" ]]; then
+          home+=("$name")
+        else
+          here+=("$name")
+        fi
+      done <<< "$entries"
+    fi
+    if (( ${#here} == 0 && ${#home} == 0 )); then
+      print -r -- "(no virtual environments in this directory or in $VENV_HOME)"
+      return 0
+    fi
+    if (( ${#here} )); then
+      print -r -- "this directory"
+      for name in "${here[@]}"; do
+        print -r -- "  $name"
+      done
+    fi
+    if (( ${#home} )); then
+      print -r -- "home ($VENV_HOME)"
+      for name in "${home[@]}"; do
+        print -r -- "  $name"
+      done
+    fi
     return 0
   fi
 
-  activate="$VENV_HOME/$env/bin/activate"
+  # One path segment only. ".venv" is a name; a slash would leave this directory.
+  if [[ "$env" == */* || "$env" == "." || "$env" == ".." ]]; then
+    print -u2 -- "venv: expected an environment name, not a path: $env"
+    return 1
+  fi
+
+  # First match wins. _venv_entries lists this directory before the home store.
+  if [[ -n "$entries" ]]; then
+    while IFS=$'\t' read -r name place; do
+      [[ "$name" == "$env" ]] || continue
+      if [[ "$place" == "home" ]]; then
+        activate="$VENV_HOME/$name/bin/activate"
+      else
+        activate="$PWD/$name/bin/activate"
+      fi
+      break
+    done <<< "$entries"
+  fi
   if [[ ! -r "$activate" ]]; then
-    print -u2 -- "venv: not found: $activate"
+    print -u2 -- "venv: not found in this directory or in $VENV_HOME: $env"
     return 1
   fi
   if (( ${+VIRTUAL_ENV} )) && typeset -f deactivate >/dev/null; then

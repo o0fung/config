@@ -6,9 +6,17 @@ mkdir -p "$zsh_cache_dir"
 compinit -d "$zsh_cache_dir/zcompdump"
 
 _venv() {
-  local -a envdirs envs
-  envdirs=( "$VENV_HOME"/*(N/) )
-  envs=( "${envdirs:t}" )
-  _describe -t venvs 'virtual environments' envs
+  local name place entries
+  local -a matches
+
+  # Same order and labels as venv with no name: this directory, then home.
+  entries="$(_venv_entries)"
+  [[ -n "$entries" ]] || return
+  while IFS=$'\t' read -r name place; do
+    [[ -n "$name" ]] || continue
+    matches+=("${name}:${place}")
+  done <<< "$entries"
+  (( ${#matches} )) || return
+  _describe -V -t venvs 'virtual environments' matches
 }
 compdef _venv venv

@@ -213,12 +213,14 @@ On Zsh and, where practical, PowerShell:
 - `ll`, `la`, `tree`: detailed directory listings through `eza`
 - `cat`: `bat` when available
 - `py`: the system Python command
-- `venv [name]`: list environments under `~/venv`, or activate one
+- `venv [name]`: list virtual environments in the current directory, then under `~/venv`, or activate one. The current directory wins when both contain the same name
 - `ftxt [query]` / `ft`: fuzzy full-text search and open the selected location
   in Cursor
 - `ffile [query]` / `ff`: fuzzy file/directory search; enter a directory or
   open a file in the system default application
 - `idx`: open the current folder in Chrome as a `file://` listing (Chromium or the default browser on Linux; Zsh only)
+- `cdd`: enter the most recently changed subdirectory of the current directory
+- `...`: go up two levels (`z ../..` when zoxide is available)
 
 `zoxide` supplies the `z` directory-jump command. On Zsh and PowerShell, `cd`
 becomes `z` when zoxide is available. Exact navigation remains `builtin cd` on

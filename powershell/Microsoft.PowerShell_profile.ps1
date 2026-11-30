@@ -44,6 +44,30 @@ if (Get-Command zoxide -ErrorAction SilentlyContinue) {
     # zoxide calls Set-Location internally, so this alias does not recurse.
     Set-Alias -Name cd -Value z -Force -Option AllScope
 }
+
+# Two levels up. A function because an alias cannot take arguments.
+# z ../.. is an exact change when that path exists; otherwise use Set-Location.
+function ... {
+    if (Get-Command z -ErrorAction SilentlyContinue) { z ../.. }
+    else { Set-Location ../.. }
+}
+
+# Newest real subdirectory of the current directory, by LastWriteTime.
+# LastWriteTime updates when a child is added, removed, or renamed, not when a
+# file inside the directory is edited. Hidden names and reparse points
+# (junctions and symlinks) are skipped so this matches Zsh.
+function cdd {
+    $target = Get-ChildItem -Directory -ErrorAction SilentlyContinue |
+        Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if (-not $target) {
+        Write-Error 'cdd: no subdirectories'
+        return
+    }
+    Set-Location -LiteralPath $target.FullName
+}
+
 if ((Get-Command direnv -ErrorAction SilentlyContinue) -and $PSVersionTable.PSVersion -ge [version]'7.2') {
     # direnv's PowerShell hook refuses Windows PowerShell 5.1.
     Invoke-Expression ((& direnv hook pwsh) -join "`n")
@@ -73,22 +97,66 @@ function venv {
     param([string]$Name)
     $venvHome = if ($env:VENV_HOME) { $env:VENV_HOME } else { Join-Path $HOME 'venv' }
 
+    # Current directory first, then the home store. One level only, including
+    # hidden names such as .venv. A directory counts when its activate script
+    # exists. When the shell is already in the home store, list those
+    # directories only as home so they are not shown twice.
+    $entries = @()
+    $cwd = (Resolve-Path -LiteralPath $PWD).Path
+    $homeRoot = $null
+    if (Test-Path -LiteralPath $venvHome) {
+        $homeRoot = (Resolve-Path -LiteralPath $venvHome).Path
+    }
+
+    if (-not $homeRoot -or ($cwd -ne $homeRoot)) {
+        foreach ($dir in @(Get-ChildItem -LiteralPath $cwd -Force -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $activate = Join-Path $dir.FullName 'Scripts\Activate.ps1'
+            if (Test-Path -LiteralPath $activate) {
+                $entries += [pscustomobject]@{ Name = $dir.Name; Place = 'this directory'; Activate = $activate }
+            }
+        }
+    }
+    if ($homeRoot) {
+        foreach ($dir in @(Get-ChildItem -LiteralPath $homeRoot -Force -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $activate = Join-Path $dir.FullName 'Scripts\Activate.ps1'
+            if (Test-Path -LiteralPath $activate) {
+                $entries += [pscustomobject]@{ Name = $dir.Name; Place = 'home'; Activate = $activate }
+            }
+        }
+    }
+
     if (-not $Name) {
-        if (-not (Test-Path $venvHome)) {
-            Write-Host "(no envs in $venvHome)"
+        $here = @($entries | Where-Object { $_.Place -eq 'this directory' })
+        $home = @($entries | Where-Object { $_.Place -eq 'home' })
+        if ($here.Count -eq 0 -and $home.Count -eq 0) {
+            Write-Host "(no virtual environments in this directory or in $venvHome)"
             return
         }
-        Get-ChildItem -LiteralPath $venvHome -Directory | Select-Object -ExpandProperty Name
+        if ($here.Count -gt 0) {
+            Write-Host 'this directory'
+            foreach ($entry in $here) { Write-Host "  $($entry.Name)" }
+        }
+        if ($home.Count -gt 0) {
+            Write-Host "home ($venvHome)"
+            foreach ($entry in $home) { Write-Host "  $($entry.Name)" }
+        }
         return
     }
 
-    $activate = Join-Path $venvHome "$Name\Scripts\Activate.ps1"
-    if (-not (Test-Path $activate)) {
-        Write-Error "venv: not found: $activate"
+    # One path segment only. ".venv" is a name; a slash would leave this directory.
+    if ($Name -match '[\\/]' -or $Name -eq '.' -or $Name -eq '..') {
+        Write-Error "venv: expected an environment name, not a path: $Name"
+        return
+    }
+
+    # First match wins. Entries were added for this directory before the home store.
+    $match = $entries | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
+    if (-not $match -or -not (Test-Path -LiteralPath $match.Activate)) {
+        Write-Error "venv: not found in this directory or in ${venvHome}: $Name"
         return
     }
     if (Get-Command deactivate -ErrorAction SilentlyContinue) { deactivate }
-    . $activate
+    . $match.Activate
 }
 
 function ftxt {

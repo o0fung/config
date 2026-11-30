@@ -14,9 +14,25 @@ elif command -v batcat >/dev/null 2>&1; then
 fi
 
 command -v zoxide >/dev/null 2>&1 && alias cd='z'
-command -v zoxide >/dev/null 2>&1 && alias ..='z ..'
+if command -v zoxide >/dev/null 2>&1; then
+  alias ..='z ..'
+  alias ...='z ../..'
+else
+  alias ...='cd -- ../..'
+fi
 command -v micro >/dev/null 2>&1 && alias nano='micro'
 command -v python3 >/dev/null 2>&1 && alias py='python3'
+
+# Newest real subdirectory of the current directory, by directory mtime.
+# A function so no match cannot become a bare cd and jump to $HOME.
+# mtime updates when a child is added, removed, or renamed, not when a
+# file inside the directory is edited. Hidden names and symlinks are skipped.
+cdd() {
+  local -a matches
+  matches=( *(N/om[1]) )
+  (( ${#matches} )) || { print -u2 'cdd: no subdirectories'; return 1; }
+  builtin cd -- "${matches[1]}"
+}
 
 # Open the current directory as a browser file listing so files (e.g. markdown)
 # can be opened with browser extensions rather than the system file manager.
