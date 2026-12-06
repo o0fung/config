@@ -71,8 +71,8 @@ bash setup.sh --dry-run
 
 Dry-run prints the package installations, backups, symlinks, and Git
 configuration it would perform. It can inspect existing files to describe
-what would be replaced, but does not install, move, link, configure Git, or
-start GitHub authentication.
+what would be replaced, but does not install, move, link, configure Git,
+change SSH config, or start GitHub authentication.
 
 ### Windows PowerShell
 
@@ -93,14 +93,46 @@ changes from the repository.
 
 ## GitHub setup
 
+<<<<<<< Updated upstream
 Use a secure credential store. `credential.helper = store` puts tokens in
 plaintext on disk; do not add that setting.
 
 First run the base setup once. Then choose how Git should reach GitHub.
+=======
+Use GitHub CLI rather than `credential.helper = store`. Run the base setup
+once. Sign in with `--github` when you want the `gh` command.
+>>>>>>> Stashed changes
 
-### HTTPS (recommended)
+### macOS: Git from an SSH session
 
+<<<<<<< Updated upstream
 #### macOS or Linux
+=======
+On a Mac, an HTTPS GitHub login is stored in the login keychain. An SSH
+session into that Mac has no window for the keychain prompt, so Git prints
+`failed to get: -25308` and then asks for a password. GitHub rejects that
+password.
+
+On every macOS run, including a later `bash setup.sh --skip-packages`, the
+installer avoids that prompt when a GitHub private key is already on the
+machine:
+
+- It adds a `github.com` host to `~/.ssh/config` when that host is missing.
+- It rewrites `https://github.com/` and `http://github.com/` to SSH in your
+  personal Git config (`~/.gitconfig`). Addresses saved inside each
+  repository stay as they are. The shared `.gitconfig` in this repository is
+  not changed, so other computers are unaffected.
+
+The key is chosen in this order: the `IdentityFile` already set for
+`github.com`, then `~/.ssh/key-github`, `~/.ssh/id_ed25519`, and
+`~/.ssh/id_rsa`. If none of those files exist, GitHub stays on HTTPS and the
+summary tells you to add a key and rerun setup.
+
+Linux does not rewrite these addresses. A Linux SSH session can ask for
+credentials in the terminal. Windows keeps HTTPS as well.
+
+### Sign in the GitHub CLI
+>>>>>>> Stashed changes
 
 ```sh
 bash setup.sh --skip-packages --github
@@ -111,10 +143,12 @@ When you run setup over SSH, GitHub CLI prints a one-time code and a URL.
 Open that URL on a computer that has a browser, enter the code, and approve
 GitHub CLI.
 
-The installer then configures Git to use HTTPS with GitHub CLI and displays
-the authenticated account. Prepare no token, password, or GitHub webpage
+The installer then configures the `gh` command and displays the authenticated
+account. On macOS, fetch and push still use the SSH key when one of the key
+files above exists. Prepare no token, password, or GitHub webpage
 configuration beforehand.
 
+<<<<<<< Updated upstream
 #### Windows
 
 Base setup sets `credential.credentialStore` to `dpapi` and leaves
@@ -149,6 +183,13 @@ Use SSH only if you prefer SSH-form repository URLs such as
 HTTPS setup above. It performs the same GitHub CLI login, creates
 `~/.ssh/id_ed25519` only when no key exists, and uploads its
 public key to the authenticated GitHub account:
+=======
+### Create a key
+
+Use this when the Mac has no GitHub private key yet. It performs the same
+GitHub login, creates `~/.ssh/id_ed25519` only when none of the keys listed
+above exist, and uploads that public key:
+>>>>>>> Stashed changes
 
 ```sh
 bash setup.sh --skip-packages --ssh-key
@@ -159,12 +200,22 @@ bash setup.sh --skip-packages --ssh-key
 ```
 
 No manual SSH-key entry in the GitHub webpage is needed. Review the
-`ssh-keygen` passphrase prompt before continuing.
+`ssh-keygen` passphrase prompt before continuing. After the key exists, the
+macOS steps above point Git at it.
 
+<<<<<<< Updated upstream
 GitHub CLI login uses the system credential store. On macOS that is Keychain.
 On Linux, GitHub CLI uses its supported secure store or asks for a suitable
 fallback. On Windows, Git uses the DPAPI store from base setup. Do not add a
 `credential.helper = store` setting: it puts tokens in plaintext on disk.
+=======
+The GitHub CLI login uses the system credential store. On macOS that is
+Keychain; on Windows it is Git Credential Manager / Windows Credential
+Manager; on Linux GitHub CLI uses its supported secure store or asks for a
+suitable fallback. Do not add a `credential.helper = store` setting: it puts
+tokens in plaintext on disk. Git fetch and push on macOS do not need that
+store once the SSH rewrite is in place.
+>>>>>>> Stashed changes
 
 ## Python 3.13, pip, and pipx
 

@@ -4,7 +4,8 @@
 # Usage:
 #   ./setup.sh [--skip-packages] [--system-upgrade] [--github] [--ssh-key] [--dry-run]
 #
-# The script only creates symlinks and updates this user's Git configuration.
+# The script creates symlinks, updates this user's Git configuration, and on
+# macOS points GitHub at an SSH key so pull and push work without Keychain.
 # Existing dotfiles are moved to a dated backup before a link is created.
 
 set -euo pipefail
@@ -437,6 +438,147 @@ configure_git() {
   fi
 }
 
+# Pick the private key GitHub SSH should use.
+# An existing github.com IdentityFile wins, then the names this setup creates
+# or already uses on this Mac. The first file that exists is the one we keep.
+github_ssh_key_path() {
+  local config="${HOME}/.ssh/config"
+  local raw expanded candidate
+
+  if [[ -f "$config" ]]; then
+    raw="$(awk '
+      $1 == "Host" {
+        selected = 0
+        for (i = 2; i <= NF; i++) if ($i == "github.com") selected = 1
+      }
+      selected && $1 == "IdentityFile" { print $2; exit }
+    ' "$config")"
+    raw="${raw#\"}"
+    raw="${raw%\"}"
+    if [[ -n "$raw" ]]; then
+      expanded="${raw/#\~/$HOME}"
+      if [[ -f "$expanded" ]]; then
+        printf '%s\n' "$expanded"
+        return 0
+      fi
+    fi
+  fi
+
+  for candidate in \
+    "${HOME}/.ssh/key-github" \
+    "${HOME}/.ssh/id_ed25519" \
+    "${HOME}/.ssh/id_rsa"
+  do
+    if [[ -f "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Show ~/.ssh/... when the key is inside this home directory.
+# A slash-pattern replacement treats "." as "any character", so a home path
+# that contains a dot is left unchanged. Prefix removal compares the text.
+github_ssh_identity() {
+  local key_file="$1"
+  if [[ "$key_file" == "$HOME/"* ]]; then
+    printf '~/%s\n' "${key_file#"$HOME"/}"
+  else
+    printf '%s\n' "$key_file"
+  fi
+}
+
+github_host_in_config() {
+  awk '
+    $1 == "Host" {
+      for (i = 2; i <= NF; i++) if ($i == "github.com") found = 1
+    }
+    END { exit !found }
+  ' "$1"
+}
+
+ensure_github_ssh_host() {
+  local key_file="$1"
+  local ssh_dir="${HOME}/.ssh"
+  local ssh_config="${ssh_dir}/config"
+  local identity
+  identity="$(github_ssh_identity "$key_file")"
+
+  if [[ -f "$ssh_config" ]] && github_host_in_config "$ssh_config"; then
+    add_status done 'GitHub SSH host already configured'
+    return
+  fi
+
+  mkdir -p "$ssh_dir"
+  chmod 700 "$ssh_dir"
+  if [[ ! -f "$ssh_config" ]]; then
+    touch "$ssh_config"
+    chmod 600 "$ssh_config"
+  elif [[ -s "$ssh_config" ]] && [[ "$(tail -c 1 "$ssh_config" | wc -l | tr -d ' ')" -eq 0 ]]; then
+    # Keep the new Host block from sticking to a file that has no final newline.
+    printf '\n' >> "$ssh_config"
+  fi
+  cat >> "$ssh_config" <<EOF
+
+# GitHub over SSH. The macOS login keychain cannot prompt in an SSH session
+# (error -25308), so Git must not ask Keychain for github.com.
+Host github.com
+    HostName github.com
+    User git
+    IdentityFile ${identity}
+    IdentitiesOnly yes
+EOF
+  add_status done "Configured GitHub SSH host: ${identity}"
+}
+
+ensure_github_url_rewrite() {
+  local prefix
+  local added=false
+  local -a prefixes=("https://github.com/" "http://github.com/")
+
+  for prefix in "${prefixes[@]}"; do
+    if git config --global --get-all 'url.git@github.com:.insteadof' 2>/dev/null | grep -Fxq -- "$prefix"; then
+      continue
+    fi
+    git config --global --add 'url.git@github.com:.insteadOf' "$prefix"
+    added=true
+  done
+  if "$added"; then
+    add_status done 'Rewrote GitHub https and http URLs to SSH'
+  else
+    add_status done 'GitHub https and http URLs already use SSH'
+  fi
+}
+
+# macOS Keychain returns "failed to get: -25308" when Git runs over SSH,
+# because that session cannot show the Allow dialog. Rewrite GitHub web URLs
+# to SSH once a private key is present. Linux can prompt in the terminal, so
+# it keeps HTTPS. Skip quietly there.
+configure_macos_github_ssh() {
+  local key_file
+
+  [[ "$(uname -s)" == Darwin ]] || return 0
+
+  key_file="$(github_ssh_key_path || true)"
+  if [[ -z "$key_file" ]]; then
+    if "$DRY_RUN" && "$CREATE_SSH_KEY"; then
+      add_status pending 'Would create ~/.ssh/id_ed25519, point github.com at it, and rewrite GitHub web URLs to SSH'
+      return
+    fi
+    add_status pending 'Add a GitHub SSH key (~/.ssh/key-github or ~/.ssh/id_ed25519), then rerun setup so Git works in an SSH session'
+    return
+  fi
+
+  if "$DRY_RUN"; then
+    add_status pending "Would point github.com SSH at $(github_ssh_identity "$key_file") and rewrite GitHub web URLs to SSH"
+    return
+  fi
+
+  ensure_github_ssh_host "$key_file"
+  ensure_github_url_rewrite
+}
+
 link_github() {
   command -v gh >/dev/null || {
     printf 'GitHub CLI is not installed; rerun after installing gh.\n' >&2
@@ -462,8 +604,15 @@ link_github() {
   run gh auth setup-git
 
   if "$CREATE_SSH_KEY"; then
-    local key_file="${HOME}/.ssh/id_ed25519"
-    if [[ ! -e "$key_file" ]]; then
+    local key_file
+    # Reuse a key already used for GitHub. Create the default name only when
+    # none of the known private keys exist, so a later run does not upload a
+    # second key beside ~/.ssh/key-github.
+    key_file="$(github_ssh_key_path || true)"
+    if [[ -z "$key_file" ]]; then
+      key_file="${HOME}/.ssh/id_ed25519"
+      run mkdir -p "${HOME}/.ssh"
+      run chmod 700 "${HOME}/.ssh"
       run ssh-keygen -t ed25519 -f "$key_file" -C "$(git config --global --get user.email || true)"
     fi
     run gh ssh-key add "${key_file}.pub" --title "$(hostname)-$(date +%F)"
@@ -489,6 +638,7 @@ configure_git
 if ! "$LINK_GITHUB"; then
   add_status pending 'Connect GitHub: rerun with --skip-packages --github or --ssh-key'
 fi
+configure_macos_github_ssh
 
 print_summary
 printf '\nRestart Zsh to load the configuration.\n'
