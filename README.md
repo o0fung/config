@@ -4,7 +4,7 @@ Personal command-line defaults for a new development machine:
 
 - macOS and Linux: modular Zsh configuration
 - Windows: native PowerShell profile
-- all platforms: shared Git aliases and GitHub CLI authentication
+- all platforms: shared Git aliases and GitHub sign-in
 
 This repository never stores a Git identity, password, token, SSH private key,
 or a plaintext credential helper.
@@ -93,39 +93,60 @@ changes from the repository.
 
 ## GitHub setup
 
-Use GitHub CLI rather than `credential.helper = store`. First run the base
-setup once. Then choose exactly one of the following connection methods.
+Use a secure credential store. `credential.helper = store` puts tokens in
+plaintext on disk; do not add that setting.
+
+First run the base setup once. Then choose how Git should reach GitHub.
 
 ### HTTPS (recommended)
 
-Run this after the base setup:
+#### macOS or Linux
 
 ```sh
-# macOS/Linux
 bash setup.sh --skip-packages --github
 ```
 
-```powershell
-# Windows
-.\setup.ps1 -SkipPackages -GitHub
-```
-
-On the computer where you run setup, GitHub CLI opens a browser. Sign in to
-the intended GitHub account and approve the request.
-
-When you run setup over SSH, GitHub CLI prints a one-time code and a URL. On
-a computer that has a browser, open that URL, enter the code, and approve
+GitHub CLI opens a browser on that computer. Sign in and approve the request.
+When you run setup over SSH, GitHub CLI prints a one-time code and a URL.
+Open that URL on a computer that has a browser, enter the code, and approve
 GitHub CLI.
 
 The installer then configures Git to use HTTPS with GitHub CLI and displays
 the authenticated account. Prepare no token, password, or GitHub webpage
 configuration beforehand.
 
+#### Windows
+
+Base setup sets `credential.credentialStore` to `dpapi` and leaves
+`credential.helper` as Git Credential Manager. Windows Credential Manager
+cannot save credentials in an OpenSSH session. The DPAPI store encrypts them
+for this Windows user, so the same token works from SSH and from the desktop.
+
+Sign in once after setup. An account already saved in Windows Credential
+Manager is not copied into the DPAPI store:
+
+```powershell
+git credential-manager github login
+```
+
+On the desktop, a browser opens. Over SSH, the command prints a one-time code
+and a URL; approve it in a browser on another computer.
+
+To sign GitHub CLI in for `gh` commands, run:
+
+```powershell
+.\setup.ps1 -SkipPackages -GitHub
+```
+
+That login does not change Git's credential helper. GitHub CLI's own token
+still uses the Windows credential vault, so `git pull` over SSH keeps using
+the DPAPI login above.
+
 ### SSH (alternative)
 
 Use SSH only if you prefer SSH-form repository URLs such as
-`git@github.com:owner/repository.git`. This is an alternative to the HTTPS
-command above—do not run both. It performs the same GitHub login, creates
+`git@github.com:owner/repository.git`. On macOS and Linux this replaces the
+HTTPS setup above. It performs the same GitHub CLI login, creates
 `~/.ssh/id_ed25519` only when no key exists, and uploads its
 public key to the authenticated GitHub account:
 
@@ -140,11 +161,10 @@ bash setup.sh --skip-packages --ssh-key
 No manual SSH-key entry in the GitHub webpage is needed. Review the
 `ssh-keygen` passphrase prompt before continuing.
 
-The GitHub login uses the system credential store. On macOS that is Keychain;
-on Windows it is Git Credential Manager / Windows Credential Manager; on
-Linux GitHub CLI uses its supported secure store or asks for a suitable
-fallback. Do not add a `credential.helper = store` setting: it puts tokens in
-plaintext on disk.
+GitHub CLI login uses the system credential store. On macOS that is Keychain.
+On Linux, GitHub CLI uses its supported secure store or asks for a suitable
+fallback. On Windows, Git uses the DPAPI store from base setup. Do not add a
+`credential.helper = store` setting: it puts tokens in plaintext on disk.
 
 ## Python 3.13, pip, and pipx
 
@@ -220,6 +240,7 @@ On Zsh and, where practical, PowerShell:
   open a file in the system default application
 - `idx`: open the current folder in Chrome as a `file://` listing (Chromium or the default browser on Linux; Zsh only)
 - `cdd`: enter the most recently changed subdirectory of the current directory
+- `..`: go up one level (`z ..` when zoxide is available). PowerShell always; Zsh only when zoxide is installed
 - `...`: go up two levels (`z ../..` when zoxide is available)
 
 `zoxide` supplies the `z` directory-jump command. On Zsh and PowerShell, `cd`
@@ -244,8 +265,10 @@ git config --global user.name "Your Name"
 git config --global user.email "you@example.com"
 ```
 
-For Git servers other than GitHub, configure the platform credential manager
-instead of plaintext storage.
+On Windows, base setup sets Git Credential Manager's store to DPAPI
+(`credential.credentialStore = dpapi`) so HTTPS credentials survive an
+OpenSSH session. For Git servers other than GitHub, configure the platform
+credential manager instead of plaintext storage.
 
 ## Customization and rollback
 

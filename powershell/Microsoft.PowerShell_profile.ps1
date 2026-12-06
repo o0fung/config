@@ -45,8 +45,13 @@ if (Get-Command zoxide -ErrorAction SilentlyContinue) {
     Set-Alias -Name cd -Value z -Force -Option AllScope
 }
 
-# Two levels up. A function because an alias cannot take arguments.
-# z ../.. is an exact change when that path exists; otherwise use Set-Location.
+# One and two levels up. `..` is also the range operator (1..3), but a function
+# of that name is still a normal command. zoxide gets a real path when it is
+# installed, which is an exact change; otherwise use Set-Location.
+function .. {
+    if (Get-Command z -ErrorAction SilentlyContinue) { z .. }
+    else { Set-Location .. }
+}
 function ... {
     if (Get-Command z -ErrorAction SilentlyContinue) { z ../.. }
     else { Set-Location ../.. }

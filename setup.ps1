@@ -5,8 +5,10 @@ Installs the Windows portion of this dotfiles repository.
 .DESCRIPTION
 Installs optional command-line tools with winget or Chocolatey, backs up an
 existing PowerShell profile, links this repository's profile, and includes the
-shared non-secret Git configuration. GitHub authentication is opt-in because
-the browser/device approval must be completed by the account owner.
+shared non-secret Git configuration. Git Credential Manager uses the DPAPI
+store so HTTPS Git works in an OpenSSH session. GitHub CLI authentication is
+opt-in because the browser/device approval must be completed by the account
+owner, and it is not installed as Git's credential helper.
 
 .EXAMPLE
 Set-ExecutionPolicy -Scope Process Bypass -Force
@@ -244,14 +246,57 @@ function Install-Profile {
     }
 }
 
+function Remove-GitHubCliCredentialHelper {
+    # `gh auth setup-git` inserts a host helper that reads Windows Credential
+    # Manager. An OpenSSH session cannot use that vault, so Git falls back to
+    # asking for a username. Remove those helpers and let the system Git
+    # Credential Manager helper, with the DPAPI store, handle GitHub again.
+    foreach ($hostName in @('github.com', 'gist.github.com')) {
+        $key = "credential.https://$hostName.helper"
+        $helpers = @(git config --global --get-all $key 2>$null)
+        if ($LASTEXITCODE -ne 0) { continue }
+        $usesGh = $false
+        foreach ($helper in $helpers) {
+            if ($helper -match 'auth git-credential') { $usesGh = $true }
+        }
+        if (-not $usesGh) { continue }
+        git config --global --unset-all $key
+        if ($LASTEXITCODE -ne 0) { throw "Could not remove the GitHub CLI credential helper for $hostName." }
+        Add-SetupStatus Done "Removed GitHub CLI credential helper for $hostName"
+    }
+}
+
+function Add-GitHubCredentialStatus {
+    # Accounts already stored in Windows Credential Manager are invisible after
+    # the store switches to DPAPI. An empty list means Git HTTPS still needs
+    # one interactive login to fill the new store.
+    $output = @(git credential-manager github list 2>&1)
+    $exitCode = $LASTEXITCODE
+    $lines = @($output | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $signedIn = $exitCode -eq 0 -and $lines -and -not (($lines -join "`n") -match '(?i)no accounts')
+    if ($signedIn) {
+        Add-SetupStatus Done 'Git Credential Manager has a GitHub account'
+    }
+    else {
+        Add-SetupStatus Pending 'Sign in Git for HTTPS: git credential-manager github login'
+    }
+}
+
 function Configure-Git {
     Invoke-SetupCommand { git config --global include.path (Join-Path $RepoDir '.gitconfig') } 'Include shared Git configuration'
+    # wincredman cannot persist credentials in a Windows OpenSSH session.
+    # DPAPI encrypts the token for this user profile, which SSH and the desktop both load.
+    Invoke-SetupCommand { git config --global credential.credentialStore dpapi } 'Store Git credentials with DPAPI'
     if ($DryRun) {
         Add-SetupStatus Pending 'Would include shared Git configuration'
+        Add-SetupStatus Pending 'Would set credential.credentialStore to dpapi'
         Add-SetupStatus Pending 'Git identity not checked during dry run'
         return
     }
     Add-SetupStatus Done 'Included shared Git configuration'
+    Add-SetupStatus Done 'Git Credential Manager uses the DPAPI store'
+    Remove-GitHubCliCredentialHelper
+    Add-GitHubCredentialStatus
     if (-not (git config --global --get user.name)) {
         $name = Read-Host 'Git display name (leave blank to configure later)'
         if ($name) { git config --global user.name $name }
@@ -273,7 +318,7 @@ function Connect-GitHub {
         return
     }
     if ($DryRun) {
-        Add-SetupStatus Pending 'Would authenticate GitHub CLI and configure Git HTTPS access'
+        Add-SetupStatus Pending 'Would authenticate GitHub CLI'
         if ($CreateSshKey) { Add-SetupStatus Pending 'Would create/upload an SSH key' }
         return
     }
@@ -294,9 +339,9 @@ function Connect-GitHub {
             throw 'GitHub authentication did not complete.'
         }
     }
-    Invoke-SetupCommand { gh auth setup-git } 'Configure GitHub HTTPS authentication'
-    if ($LASTEXITCODE -ne 0) { throw 'Configuring GitHub HTTPS authentication failed.' }
-
+    # Do not run `gh auth setup-git`. It would replace Git Credential Manager
+    # for github.com, and GitHub CLI stores its token in Windows Credential
+    # Manager, which cannot persist credentials over SSH.
     if ($CreateSshKey) {
         $key = Join-Path $HOME '.ssh\id_ed25519'
         if (-not (Test-Path $key)) {
@@ -309,7 +354,7 @@ function Connect-GitHub {
     }
     gh auth status
     if ($LASTEXITCODE -ne 0) { throw 'GitHub authentication status could not be verified.' }
-    Add-SetupStatus Done 'Authenticated GitHub CLI and configured Git HTTPS access'
+    Add-SetupStatus Done 'Authenticated GitHub CLI'
 }
 
 if ($SystemUpgrade) {
@@ -322,6 +367,6 @@ Setup-Python
 Install-Profile
 Configure-Git
 if ($GitHub -or $CreateSshKey) { Connect-GitHub }
-else { Add-SetupStatus Pending 'Connect GitHub: rerun with -SkipPackages -GitHub or -CreateSshKey' }
+else { Add-SetupStatus Pending 'Sign in GitHub CLI for gh commands: rerun with -SkipPackages -GitHub or -CreateSshKey' }
 Show-SetupSummary
 Write-Host "`nRestart PowerShell to load the profile."
