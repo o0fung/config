@@ -148,20 +148,47 @@ function venv {
         return
     }
 
-    # One path segment only. ".venv" is a name; a slash would leave this directory.
-    if ($Name -match '[\\/]' -or $Name -eq '.' -or $Name -eq '..') {
-        Write-Error "venv: expected an environment name, not a path: $Name"
-        return
-    }
-
-    # First match wins. Entries were added for this directory before the home store.
-    $match = $entries | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
-    if (-not $match -or -not (Test-Path -LiteralPath $match.Activate)) {
-        Write-Error "venv: not found in this directory or in ${venvHome}: $Name"
-        return
+    # A slash, a backslash, a leading tilde, or "." / ".." is a directory.
+    # ".venv" has none of those, so it stays a name looked up in this
+    # directory and then in $VENV_HOME.
+    $activate = $null
+    if ($Name -match '[\\/]' -or $Name -eq '.' -or $Name -eq '..' -or $Name.StartsWith('~')) {
+        $root = $Name
+        # Expand a leading ~ before resolving. "." / ".." and a trailing
+        # slash are collapsed so deactivate cannot change which directory
+        # is sourced. Windows venvs use Scripts; macOS and Linux use bin.
+        if ($root -eq '~') {
+            $root = $HOME
+        } elseif ($root.StartsWith('~/') -or $root.StartsWith('~\')) {
+            $root = Join-Path $HOME $root.Substring(2)
+        }
+        if (Test-Path -LiteralPath $root -PathType Container) {
+            $root = (Resolve-Path -LiteralPath $root).ProviderPath
+            foreach ($candidate in @(
+                (Join-Path $root 'Scripts\Activate.ps1'),
+                (Join-Path $root 'bin\Activate.ps1')
+            )) {
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                    $activate = $candidate
+                    break
+                }
+            }
+        }
+        if (-not $activate) {
+            Write-Error "venv: not a virtual environment: $Name"
+            return
+        }
+    } else {
+        # First match wins. Entries were added for this directory before the home store.
+        $match = $entries | Where-Object { $_.Name -eq $Name } | Select-Object -First 1
+        if (-not $match -or -not (Test-Path -LiteralPath $match.Activate)) {
+            Write-Error "venv: not found in this directory or in ${venvHome}: $Name"
+            return
+        }
+        $activate = $match.Activate
     }
     if (Get-Command deactivate -ErrorAction SilentlyContinue) { deactivate }
-    . $match.Activate
+    . $activate
 }
 
 function ftxt {

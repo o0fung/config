@@ -57,17 +57,19 @@ _venv_entries() {
   return 0
 }
 
-# venv [name]
-# Without a name, list environments in this directory, then in $VENV_HOME.
-# With a name, activate the one in this directory when it exists, otherwise
-# the one in $VENV_HOME. Deactivate first so environments do not nest.
+# venv [name|path]
+# Without an argument, list environments in this directory, then in $VENV_HOME.
+# A single path segment is a name: this directory wins, then $VENV_HOME.
+# A path activates that directory when it contains bin/activate.
+# ".venv" is a name; "./.venv" is a path. Deactivate first so environments
+# do not nest.
 venv() {
   local env="$1"
-  local name place activate entries
+  local name place activate entries root
   local -a here home
 
-  entries="$(_venv_entries)"
   if [[ -z "$env" ]]; then
+    entries="$(_venv_entries)"
     if [[ -n "$entries" ]]; then
       while IFS=$'\t' read -r name place; do
         [[ -n "$name" ]] || continue
@@ -97,27 +99,46 @@ venv() {
     return 0
   fi
 
-  # One path segment only. ".venv" is a name; a slash would leave this directory.
-  if [[ "$env" == */* || "$env" == "." || "$env" == ".." ]]; then
-    print -u2 -- "venv: expected an environment name, not a path: $env"
-    return 1
-  fi
-
-  # First match wins. _venv_entries lists this directory before the home store.
-  if [[ -n "$entries" ]]; then
-    while IFS=$'\t' read -r name place; do
-      [[ "$name" == "$env" ]] || continue
-      if [[ "$place" == "home" ]]; then
-        activate="$VENV_HOME/$name/bin/activate"
-      else
-        activate="$PWD/$name/bin/activate"
-      fi
-      break
-    done <<< "$entries"
-  fi
-  if [[ ! -r "$activate" ]]; then
-    print -u2 -- "venv: not found in this directory or in $VENV_HOME: $env"
-    return 1
+  # A slash, a backslash, a leading tilde, or "." / ".." is a directory.
+  # ".venv" has none of those, so it stays a name looked up in this
+  # directory and then in $VENV_HOME.
+  if [[ "$env" == */* || "$env" == *\\* || "$env" == \~* || "$env" == "." || "$env" == ".." ]]; then
+    root="$env"
+    # Expand a quoted leading ~ before :a. An unquoted ~/... is already
+    # expanded by the shell. :a makes the path absolute and collapses
+    # "." / ".." and a trailing slash, so the directory is fixed before
+    # deactivate runs.
+    if [[ "$root" == "~" ]]; then
+      root="$HOME"
+    elif [[ "$root" == "~/"* ]]; then
+      # ${root#\~/} keeps the tilde literal. An unescaped ~/ is expanded
+      # before the prefix is removed, so the leading "~/" would stay.
+      root="$HOME/${root#\~/}"
+    fi
+    root="${root:a}"
+    activate="$root/bin/activate"
+    if [[ ! -r "$activate" ]]; then
+      print -u2 -- "venv: not a virtual environment: $env"
+      return 1
+    fi
+  else
+    # First match wins. _venv_entries lists this directory before the home store.
+    entries="$(_venv_entries)"
+    if [[ -n "$entries" ]]; then
+      while IFS=$'\t' read -r name place; do
+        [[ "$name" == "$env" ]] || continue
+        if [[ "$place" == "home" ]]; then
+          activate="$VENV_HOME/$name/bin/activate"
+        else
+          activate="$PWD/$name/bin/activate"
+        fi
+        break
+      done <<< "$entries"
+    fi
+    if [[ ! -r "$activate" ]]; then
+      print -u2 -- "venv: not found in this directory or in $VENV_HOME: $env"
+      return 1
+    fi
   fi
   if (( ${+VIRTUAL_ENV} )) && typeset -f deactivate >/dev/null; then
     deactivate

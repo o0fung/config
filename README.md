@@ -93,21 +93,14 @@ changes from the repository.
 
 ## GitHub setup
 
-<<<<<<< Updated upstream
 Use a secure credential store. `credential.helper = store` puts tokens in
 plaintext on disk; do not add that setting.
 
-First run the base setup once. Then choose how Git should reach GitHub.
-=======
-Use GitHub CLI rather than `credential.helper = store`. Run the base setup
-once. Sign in with `--github` when you want the `gh` command.
->>>>>>> Stashed changes
+First run the base setup once. Then sign in GitHub as described for your
+platform.
 
 ### macOS: Git from an SSH session
 
-<<<<<<< Updated upstream
-#### macOS or Linux
-=======
 On a Mac, an HTTPS GitHub login is stored in the login keychain. An SSH
 session into that Mac has no window for the keychain prompt, so Git prints
 `failed to get: -25308` and then asks for a password. GitHub rejects that
@@ -132,7 +125,8 @@ Linux does not rewrite these addresses. A Linux SSH session can ask for
 credentials in the terminal. Windows keeps HTTPS as well.
 
 ### Sign in the GitHub CLI
->>>>>>> Stashed changes
+
+#### macOS or Linux
 
 ```sh
 bash setup.sh --skip-packages --github
@@ -144,11 +138,10 @@ Open that URL on a computer that has a browser, enter the code, and approve
 GitHub CLI.
 
 The installer then configures the `gh` command and displays the authenticated
-account. On macOS, fetch and push still use the SSH key when one of the key
-files above exists. Prepare no token, password, or GitHub webpage
-configuration beforehand.
+account. On Linux, Git also uses HTTPS with GitHub CLI. On macOS, fetch and
+push still use the SSH key when one of the key files above exists. Prepare no
+token, password, or GitHub webpage configuration beforehand.
 
-<<<<<<< Updated upstream
 #### Windows
 
 Base setup sets `credential.credentialStore` to `dpapi` and leaves
@@ -176,20 +169,15 @@ That login does not change Git's credential helper. GitHub CLI's own token
 still uses the Windows credential vault, so `git pull` over SSH keeps using
 the DPAPI login above.
 
-### SSH (alternative)
-
-Use SSH only if you prefer SSH-form repository URLs such as
-`git@github.com:owner/repository.git`. On macOS and Linux this replaces the
-HTTPS setup above. It performs the same GitHub CLI login, creates
-`~/.ssh/id_ed25519` only when no key exists, and uploads its
-public key to the authenticated GitHub account:
-=======
 ### Create a key
 
-Use this when the Mac has no GitHub private key yet. It performs the same
-GitHub login, creates `~/.ssh/id_ed25519` only when none of the keys listed
-above exist, and uploads that public key:
->>>>>>> Stashed changes
+On a Mac, use this when no GitHub private key exists yet. On Linux and
+Windows, use SSH only if you prefer SSH-form repository URLs such as
+`git@github.com:owner/repository.git`. It performs the same GitHub CLI
+login. On macOS and Linux it reuses an existing GitHub key when one of the
+files listed above is present, and creates `~/.ssh/id_ed25519` only when none
+of those files exist. On Windows it creates `~\.ssh\id_ed25519` only when
+that file is missing. It then uploads the public key:
 
 ```sh
 bash setup.sh --skip-packages --ssh-key
@@ -203,19 +191,12 @@ No manual SSH-key entry in the GitHub webpage is needed. Review the
 `ssh-keygen` passphrase prompt before continuing. After the key exists, the
 macOS steps above point Git at it.
 
-<<<<<<< Updated upstream
 GitHub CLI login uses the system credential store. On macOS that is Keychain.
 On Linux, GitHub CLI uses its supported secure store or asks for a suitable
 fallback. On Windows, Git uses the DPAPI store from base setup. Do not add a
 `credential.helper = store` setting: it puts tokens in plaintext on disk.
-=======
-The GitHub CLI login uses the system credential store. On macOS that is
-Keychain; on Windows it is Git Credential Manager / Windows Credential
-Manager; on Linux GitHub CLI uses its supported secure store or asks for a
-suitable fallback. Do not add a `credential.helper = store` setting: it puts
-tokens in plaintext on disk. Git fetch and push on macOS do not need that
-store once the SSH rewrite is in place.
->>>>>>> Stashed changes
+Git fetch and push on macOS do not need that store once the SSH rewrite is
+in place.
 
 ## Python 3.13, pip, and pipx
 
@@ -284,7 +265,7 @@ On Zsh and, where practical, PowerShell:
 - `ll`, `la`, `tree`: detailed directory listings through `eza`
 - `cat`: `bat` when available
 - `py`: the system Python command
-- `venv [name]`: list virtual environments in the current directory, then under `~/venv`, or activate one. The current directory wins when both contain the same name
+- `venv [name|path]`: list virtual environments in the current directory, then under `~/venv`, or activate one. A name uses the current directory when both places contain it. A path such as `./.venv` or `~/venv/proj` activates that directory when it has an activate script
 - `ftxt [query]` / `ft`: fuzzy full-text search and open the selected location
   in Cursor
 - `ffile [query]` / `ff`: fuzzy file/directory search; enter a directory or
