@@ -129,16 +129,16 @@ install_packages() {
 
   if command -v brew >/dev/null; then
     manager=brew
-    packages=(zsh git fzf ripgrep fd bat eza zoxide micro gh git-delta direnv uv)
+    packages=(zsh git fzf ripgrep fd bat eza zoxide micro gh git-delta direnv uv tmux)
   elif command -v apt-get >/dev/null; then
     manager=apt
-    packages=(zsh git fzf ripgrep fd-find bat eza zoxide micro gh git-delta direnv uv)
+    packages=(zsh git fzf ripgrep fd-find bat eza zoxide micro gh git-delta direnv uv tmux)
   elif command -v dnf >/dev/null; then
     manager=dnf
-    packages=(zsh git fzf ripgrep fd-find bat eza zoxide micro gh git-delta direnv uv)
+    packages=(zsh git fzf ripgrep fd-find bat eza zoxide micro gh git-delta direnv uv tmux)
   elif command -v pacman >/dev/null; then
     manager=pacman
-    packages=(zsh git fzf ripgrep fd bat eza zoxide micro github-cli git-delta direnv uv)
+    packages=(zsh git fzf ripgrep fd bat eza zoxide micro github-cli git-delta direnv uv tmux)
   else
     printf 'No supported package manager found. Install the tools listed in README.md manually.\n' >&2
     add_status skipped 'Package installation: no supported package manager'
@@ -622,6 +622,220 @@ link_github() {
   add_status done 'Authenticated GitHub CLI and configured Git HTTPS access'
 }
 
+find_grok_cli() {
+  local candidate
+  candidate="$(command -v grok 2>/dev/null || true)"
+  if [[ -n "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  if [[ -x "$HOME/.local/bin/grok" ]]; then
+    printf '%s\n' "$HOME/.local/bin/grok"
+    return 0
+  fi
+  return 1
+}
+
+grok_cli_major_version() {
+  local grok_bin="$1"
+  "$grok_bin" --version 2>/dev/null | awk '{
+    for (i = 1; i <= NF; i++) {
+      if ($i ~ /^[0-9]+/) {
+        split($i, parts, /[^0-9]/)
+        print parts[1]
+        exit
+      }
+    }
+  }'
+}
+
+grok_cli_is_signed_in() {
+  local grok_bin="$1"
+  local json
+  json="$("$grok_bin" whoami --format json 2>/dev/null || true)"
+  printf '%s' "$json" | grep -Eq '"isAuthenticated"[[:space:]]*:[[:space:]]*true'
+}
+
+grok_remote_label() {
+  printf 'local.%s.grok-remote\n' "$(id -un)"
+}
+
+write_macos_grok_remote_agent() {
+  local plist_path="$1"
+  local helper="$2"
+  local label="$3"
+  local log_path="$HOME/Library/Logs/grok-remote.log"
+
+  mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+  cat > "$plist_path" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>${label}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>${helper}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>WorkingDirectory</key>
+	<string>${HOME}</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>${log_path}</string>
+	<key>StandardErrorPath</key>
+	<string>${log_path}</string>
+</dict>
+</plist>
+EOF
+}
+
+load_macos_grok_remote_agent() {
+  local plist_path="$1"
+  local label="$2"
+  local uid
+  uid="$(id -u)"
+
+  launchctl bootout "gui/${uid}/${label}" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/${uid}" "$plist_path"
+  launchctl enable "gui/${uid}/${label}" >/dev/null 2>&1 || true
+  launchctl kickstart -k "gui/${uid}/${label}" >/dev/null 2>&1 || true
+}
+
+write_linux_grok_remote_service() {
+  local unit_path="$1"
+  local helper="$2"
+
+  mkdir -p "$(dirname -- "$unit_path")"
+  cat > "$unit_path" <<EOF
+[Unit]
+Description=Keep a hidden Grok CLI session for Remote Control
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/bin/bash "${helper}"
+Restart=on-failure
+RestartSec=10
+WorkingDirectory=${HOME}
+Environment=PATH=${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+# Check the Grok CLI and, when it can serve Remote Control, install a login
+# item that keeps one hidden interactive session running. Setup does not
+# install Grok itself: the CLI is optional, and a missing install is reported
+# so the rest of the machine configuration can still finish.
+configure_grok_remote() {
+  local grok_bin version_text major_version helper label
+  local plist_path unit_path
+
+  helper="$REPO_DIR/scripts/grok-remote.sh"
+  grok_bin="$(find_grok_cli || true)"
+
+  if [[ -z "$grok_bin" ]]; then
+    add_status pending 'Install Grok Build CLI: curl -fsSL https://x.ai/cli/unified/install.sh | bash'
+    return
+  fi
+
+  version_text="$("$grok_bin" --version 2>/dev/null || true)"
+  major_version="$(grok_cli_major_version "$grok_bin" || true)"
+  if [[ -z "$major_version" || "$major_version" -lt 2 ]]; then
+    add_status pending "Update Grok Build CLI to 2.0 or later for Remote Control (found: ${version_text:-unknown})"
+    return
+  fi
+  add_status done "Grok Build CLI is available: ${version_text}"
+
+  if grok_cli_is_signed_in "$grok_bin"; then
+    add_status done 'Grok Build CLI is signed in'
+  else
+    if [[ -n ${SSH_CONNECTION:-} || -n ${SSH_CLIENT:-} || -n ${SSH_TTY:-} ]]; then
+      add_status pending 'Sign in the Grok CLI: grok login --device-auth'
+    else
+      add_status pending 'Sign in the Grok CLI: grok login'
+    fi
+  fi
+
+  if ! command -v tmux >/dev/null 2>&1; then
+    # Dry-run does not install packages, so a missing tmux must not hide the
+    # login item that a real setup would write after installing tmux.
+    if "$DRY_RUN" && ! "$SKIP_PACKAGES"; then
+      add_status pending 'Would install tmux for the hidden Grok session'
+    else
+      add_status pending 'Install tmux, then rerun setup so the hidden Grok session can start'
+      return
+    fi
+  else
+    add_status done "tmux is available: $(command -v tmux)"
+  fi
+
+  if [[ ! -f "$helper" ]]; then
+    add_status pending "Missing Grok Remote Control helper: $helper"
+    return
+  fi
+
+  case "$(uname -s)" in
+    Darwin)
+      label="$(grok_remote_label)"
+      plist_path="$HOME/Library/LaunchAgents/${label}.plist"
+      if "$DRY_RUN"; then
+        add_status pending "Would install Grok Remote Control login item: $plist_path"
+        return
+      fi
+      write_macos_grok_remote_agent "$plist_path" "$helper" "$label"
+      if load_macos_grok_remote_agent "$plist_path" "$label"; then
+        add_status done "Grok Remote Control login item is loaded: $label"
+      else
+        add_status pending "Load the Grok Remote Control login item: launchctl bootstrap gui/$(id -u) $plist_path"
+      fi
+      ;;
+    Linux)
+      if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+        add_status pending 'systemd user services are unavailable; start scripts/grok-remote.sh after login'
+        return
+      fi
+      unit_path="$HOME/.config/systemd/user/grok-remote.service"
+      if "$DRY_RUN"; then
+        add_status pending "Would install Grok Remote Control user service: $unit_path"
+        return
+      fi
+      write_linux_grok_remote_service "$unit_path" "$helper"
+      systemctl --user daemon-reload
+      if systemctl --user enable --now grok-remote.service; then
+        add_status done 'Grok Remote Control user service is enabled'
+      else
+        add_status pending 'Enable the Grok Remote Control user service: systemctl --user enable --now grok-remote.service'
+      fi
+      ;;
+    *)
+      add_status skipped 'Grok Remote Control login item: unsupported platform'
+      ;;
+  esac
+
+  if grok_cli_is_signed_in "$grok_bin"; then
+    add_status pending 'Enable Remote Control once: tmux attach -t grok-remote, run /remote, then approve the phone'
+  else
+    add_status pending 'After grok login, attach with: tmux attach -t grok-remote and run /remote'
+  fi
+}
+
 if ! "$SKIP_PACKAGES"; then
   install_packages
 else
@@ -639,6 +853,7 @@ if ! "$LINK_GITHUB"; then
   add_status pending 'Connect GitHub: rerun with --skip-packages --github or --ssh-key'
 fi
 configure_macos_github_ssh
+configure_grok_remote
 
 print_summary
 printf '\nRestart Zsh to load the configuration.\n'

@@ -357,6 +357,101 @@ function Connect-GitHub {
     Add-SetupStatus Done 'Authenticated GitHub CLI'
 }
 
+function Get-GrokCliPath {
+    $command = Get-Command grok -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+
+    foreach ($candidate in @(
+        (Join-Path $HOME '.local\bin\grok.exe'),
+        (Join-Path $HOME '.grok\bin\grok.exe')
+    )) {
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+}
+
+function Get-GrokMajorVersion {
+    param([string]$GrokPath)
+    $versionText = & $GrokPath --version 2>$null
+    if ($versionText -match '(\d+)\.') { return [int]$Matches[1] }
+}
+
+function Test-GrokSignedIn {
+    param([string]$GrokPath)
+    try {
+        $status = & $GrokPath whoami --format json 2>$null | ConvertFrom-Json
+        return [bool]$status.isAuthenticated
+    }
+    catch {
+        return $false
+    }
+}
+
+function Test-SshSession {
+    return [bool]($env:SSH_CONNECTION -or $env:SSH_CLIENT -or $env:SSH_TTY)
+}
+
+# Check the Grok CLI and, when it can serve Remote Control, register a logon
+# task that keeps one minimized interactive session running. Setup does not
+# install Grok itself: the CLI is optional, and a missing install is reported
+# so the rest of the machine configuration can still finish.
+function Configure-GrokRemote {
+    $grokPath = Get-GrokCliPath
+    $helper = Join-Path $RepoDir 'scripts\grok-remote.ps1'
+    $taskName = 'GrokRemoteControl'
+
+    if (-not $grokPath) {
+        Add-SetupStatus Pending 'Install Grok Build CLI: irm https://x.ai/cli/unified/install.ps1 | iex'
+        return
+    }
+
+    $versionText = (& $grokPath --version 2>$null)
+    $majorVersion = Get-GrokMajorVersion $grokPath
+    if (-not $majorVersion -or $majorVersion -lt 2) {
+        Add-SetupStatus Pending "Update Grok Build CLI to 2.0 or later for Remote Control (found: $versionText)"
+        return
+    }
+    Add-SetupStatus Done "Grok Build CLI is available: $versionText"
+
+    $signedIn = Test-GrokSignedIn $grokPath
+    if ($signedIn) {
+        Add-SetupStatus Done 'Grok Build CLI is signed in'
+    }
+    elseif (Test-SshSession) {
+        Add-SetupStatus Pending 'Sign in the Grok CLI: grok login --device-auth'
+    }
+    else {
+        Add-SetupStatus Pending 'Sign in the Grok CLI: grok login'
+    }
+
+    if (-not (Test-Path -LiteralPath $helper)) {
+        Add-SetupStatus Pending "Missing Grok Remote Control helper: $helper"
+        return
+    }
+
+    if ($DryRun) {
+        Add-SetupStatus Pending "Would register Grok Remote Control logon task: $taskName"
+        return
+    }
+
+    $powershell = Join-Path $PSHOME 'powershell.exe'
+    if (-not (Test-Path -LiteralPath $powershell)) {
+        $powershell = 'powershell.exe'
+    }
+    $action = New-ScheduledTaskAction -Execute $powershell -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$helper`""
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName $taskName
+    Add-SetupStatus Done "Grok Remote Control logon task is registered: $taskName"
+
+    if ($signedIn) {
+        Add-SetupStatus Pending 'Enable Remote Control once: open the minimized Grok window, run /remote, then approve the phone'
+    }
+    else {
+        Add-SetupStatus Pending 'After grok login, open the minimized Grok window and run /remote'
+    }
+}
+
 if ($SystemUpgrade) {
     Write-Warning '-SystemUpgrade applies only to apt-based Linux; no Windows system upgrade was run.'
     Add-SetupStatus Skipped 'System upgrade: only available on apt-based Linux'
@@ -368,5 +463,6 @@ Install-Profile
 Configure-Git
 if ($GitHub -or $CreateSshKey) { Connect-GitHub }
 else { Add-SetupStatus Pending 'Sign in GitHub CLI for gh commands: rerun with -SkipPackages -GitHub or -CreateSshKey' }
+Configure-GrokRemote
 Show-SetupSummary
 Write-Host "`nRestart PowerShell to load the profile."

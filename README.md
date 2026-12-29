@@ -72,7 +72,7 @@ bash setup.sh --dry-run
 Dry-run prints the package installations, backups, symlinks, and Git
 configuration it would perform. It can inspect existing files to describe
 what would be replaced, but does not install, move, link, configure Git,
-change SSH config, or start GitHub authentication.
+change SSH config, start GitHub authentication, or start Grok Remote Control.
 
 ### Windows PowerShell
 
@@ -253,10 +253,51 @@ provides them:
 | `git-delta` | readable Git diffs |
 | `direnv` | project-local environment variables |
 | `uv` | Python environments and package management |
+| `tmux` | hidden Grok CLI session for Remote Control on macOS and Linux |
 
 `git-delta`, `direnv`, and `uv` are recommendations, not required by the
 shell functions. `fzf`, `fd`, `ripgrep`, `bat`, and the Cursor CLI are required
 only for the relevant search commands; missing tools show a clear error.
+`tmux` is required only to keep the hidden Grok session running.
+
+## Grok Build CLI and Remote Control
+
+Setup checks whether the Grok Build CLI is installed. It does not install
+Grok. Remote Control lets a paired phone start and steer sessions on this
+computer, but only while an interactive Grok session is running. A one-shot
+`grok -p` run does not keep the computer reachable.
+
+The check looks for `grok` on `PATH`, then in `~/.local/bin` (`%USERPROFILE%\.grok\bin`
+on Windows). Remote Control needs version 2.0 or later, and the CLI must be
+signed in with `grok login`. The desktop app is left alone.
+
+When those checks pass, setup installs a login item that starts one hidden
+Grok session:
+
+- macOS: a LaunchAgent that keeps `scripts/grok-remote.sh` running
+- Linux: a systemd user service, when systemd is available
+- Windows: a logon task that starts `scripts/grok-remote.ps1`
+
+On macOS and Linux the session lives in `tmux` under the name `grok-remote`.
+On Windows it runs in a minimized window. The helper does not keep the
+computer awake. Sleep still disconnects Remote Control; after the machine
+wakes, the session should still be running or start again.
+
+`--skip-packages` still runs this check and login-item setup. `--dry-run`
+reports what it would do and does not start Grok or write the login item.
+
+Setup cannot turn Remote Control on or pair a phone. After setup:
+
+1. Sign in with `grok login` if the summary asks. Over SSH, use
+   `grok login --device-auth`.
+2. Open the hidden session: `tmux attach -t grok-remote` on macOS or Linux,
+   or restore the minimized Grok window on Windows.
+3. In a full-screen session, run `/remote`, turn Remote Control on, then
+   approve the phone when the codes match.
+
+A paired phone can start work only in folders this computer has already
+opened. Open those folders in the hidden session before you rely on the
+phone. Detach from `tmux` with `Ctrl-b` then `d`; the session keeps running.
 
 ## Shell commands
 
